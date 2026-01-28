@@ -40,3 +40,20 @@ backend/ffmpeg-8.0.1-essentials_build/
 backend/ffmpeg.zip
 *.zip
 *.exe
+# ML Models (download locally using download_models.py)
+backend/models/
+backend/chroma_data/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+
+# ML Models (download locally using download_models.py)
+backend/models/
+backend/chroma_data/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
