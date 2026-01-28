@@ -1,0 +1,19 @@
+fastapi
+uvicorn
+python-dotenv
+pydantic
+pinecone
+langchain
+langchain-text-splitters
+sentence-transformers
+# pypdf
+pymupdf
+google-generativeai
+python-multipart
+# Audio transcription
+transformers
+torch
+numpy
+librosa
+soundfile
+resampy  # Required for librosa.resample()
