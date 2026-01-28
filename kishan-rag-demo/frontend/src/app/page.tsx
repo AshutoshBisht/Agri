@@ -42,7 +42,16 @@ export default function Home() {
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      
+      // Try to use WAV format (supported by some browsers), fallback to webm
+      const mimeType = MediaRecorder.isTypeSupported('audio/wav') 
+        ? 'audio/wav' 
+        : MediaRecorder.isTypeSupported('audio/mp4') 
+        ? 'audio/mp4'
+        : 'audio/webm';
+      
+      console.log(`Using audio format: ${mimeType}`);
+      const recorder = new MediaRecorder(stream, { mimeType });
       const chunks: Blob[] = [];
 
       recorder.ondataavailable = (e) => {
@@ -50,8 +59,9 @@ export default function Home() {
       };
 
       recorder.onstop = async () => {
-        const audioBlob = new Blob(chunks, { type: 'audio/webm' });
-        const audioFile = new File([audioBlob], 'recording.webm', { type: 'audio/webm' });
+        const audioBlob = new Blob(chunks, { type: mimeType });
+        const extension = mimeType.includes('wav') ? '.wav' : mimeType.includes('mp4') ? '.mp4' : '.webm';
+        const audioFile = new File([audioBlob], `recording${extension}`, { type: mimeType });
         
         // Transcribe but don't auto-send
         await transcribeAudio(audioFile);

@@ -21,6 +21,16 @@ except ImportError:
 
 # Use Whisper Small for multilingual support (Hindi, English, Marathi)
 MODEL_NAME = "openai/whisper-small"
+MODELS_DIR = "./models"
+LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "whisper-small")
+USE_LOCAL_MODEL = os.path.exists(LOCAL_MODEL_PATH)
+
+if USE_LOCAL_MODEL:
+    print(f"[audio_service] Using local Whisper model: {LOCAL_MODEL_PATH}")
+else:
+    print(f"[audio_service] Local Whisper model not found, will download: {MODEL_NAME}")
+    print(f"[audio_service] Run 'python download_models.py' to download models locally")
+
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 # Lazy loading with thread-safety
@@ -71,9 +81,10 @@ def get_model():
         with _model_lock:
             # Check again inside lock
             if _processor is None or _model is None:
-                print(f"[audio_service] Loading Whisper model: {MODEL_NAME} on {device}...")
-                _processor = WhisperProcessor.from_pretrained(MODEL_NAME)
-                _model = WhisperForConditionalGeneration.from_pretrained(MODEL_NAME).to(device)
+                model_path = LOCAL_MODEL_PATH if USE_LOCAL_MODEL else MODEL_NAME
+                print(f"[audio_service] Loading Whisper model from: {model_path} on {device}...")
+                _processor = WhisperProcessor.from_pretrained(model_path)
+                _model = WhisperForConditionalGeneration.from_pretrained(model_path).to(device)
                 print(f"[audio_service] Whisper model loaded successfully")
     
     return _processor, _model
@@ -234,6 +245,13 @@ async def transcribe_audio(audio_file: UploadFile, language: str = None) -> dict
         print(f"[audio_service] Filename: {filename}")
         print(f"[audio_service] Content-Type: {content_type}")
         print(f"[audio_service] Suffix: {suffix}")
+        
+        # Check if format requires ffmpeg and reject if not available
+        if not _ffmpeg_available and suffix in ['.webm', '.ogg', '.opus']:
+            raise ValueError(
+                f"Audio format '{suffix}' requires ffmpeg, which is not installed. "
+                "Please use WAV or MP3 format instead, or install ffmpeg from https://ffmpeg.org/download.html"
+            )
         
         # === 2. SAVE UPLOADED FILE ===
         # Read content ONCE (UploadFile can only be read once)

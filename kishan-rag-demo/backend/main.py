@@ -6,9 +6,11 @@ from dotenv import load_dotenv
 import os
 import fitz  # pymupdf
 import tempfile
-from pinecone_service import upsert_document, query_index
+from chroma_service import upsert_document, query_index
 from audio_service import transcribe_audio
 import google.generativeai as genai
+from transformers import AutoTokenizer, AutoModelForCausalLM
+import torch
 
 app = FastAPI()
 
@@ -31,6 +33,29 @@ load_dotenv()
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 if GOOGLE_API_KEY:
     genai.configure(api_key=GOOGLE_API_KEY)
+
+# Lazy load local SLM for fallback
+_local_tokenizer = None
+_local_model = None
+LOCAL_MODEL_NAME = "TinyLlama/TinyLlama-1.1B-Chat-v1.0"  # Small 1.1B model
+MODELS_DIR = "./models"
+LOCAL_LLM_PATH = os.path.join(MODELS_DIR, "tinyllama-chat")
+USE_LOCAL_LLM = os.path.exists(LOCAL_LLM_PATH)
+
+def get_local_llm():
+    """Lazy load local LLM for fallback when API quota exceeded"""
+    global _local_tokenizer, _local_model
+    if _local_tokenizer is None or _local_model is None:
+        model_path = LOCAL_LLM_PATH if USE_LOCAL_LLM else LOCAL_MODEL_NAME
+        print(f"[main] Loading local LLM from: {model_path}...")
+        _local_tokenizer = AutoTokenizer.from_pretrained(model_path)
+        _local_model = AutoModelForCausalLM.from_pretrained(
+            model_path,
+            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+            device_map="auto"
+        )
+        print(f"[main] Local LLM loaded successfully")
+    return _local_tokenizer, _local_model
 
 
 from typing import List, Optional
@@ -78,7 +103,7 @@ async def upload_pdf(file: UploadFile = File(...), doc_url: str = Form(...)):
                 print(f"Batch upserted: {num} chunks (total so far: {total_chunks})")
         doc.close()
         os.remove(tmp_path)
-        return {"message": f"PDF uploaded and {total_chunks} chunks upserted to Pinecone."}
+        return {"message": f"PDF uploaded and {total_chunks} chunks upserted to ChromaDB."}
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
 
@@ -142,20 +167,66 @@ async def chat_endpoint(request: ChatRequest):
             "--- ANSWER (in Markdown) ---"
         )
         sources = [m["metadata"] for m in matches]
+        
         if not GOOGLE_API_KEY:
             def fallback_stream():
                 yield "[LLM not configured] Retrieved context: " + context
                 yield "\n[[SOURCES]]" + JSONResponse(content={"sources": sources}).body.decode()
             return StreamingResponse(fallback_stream(), media_type="text/plain")
 
-        model = genai.GenerativeModel("gemini-2.5-flash")
-        def stream_generator():
-            response_stream = model.generate_content(prompt, stream=True)
-            for chunk in response_stream:
-                if chunk.text:
-                    yield chunk.text
-            # At the end, send a marker and the sources as JSON
-            yield "\n[[SOURCES]]" + JSONResponse(content={"sources": sources}).body.decode()
-        return StreamingResponse(stream_generator(), media_type="text/plain")
+        # Try Google API first
+        try:
+            model = genai.GenerativeModel("gemini-2.5-flash")
+            response = model.generate_content(prompt, stream=False)
+            full_response = response.text if response.text else "[No response generated]"
+            
+            def stream_generator():
+                yield full_response
+                yield "\n[[SOURCES]]" + JSONResponse(content={"sources": sources}).body.decode()
+            
+            return StreamingResponse(stream_generator(), media_type="text/plain")
+            
+        except Exception as gemini_error:
+            # Check if it's a quota error
+            error_str = str(gemini_error).lower()
+            is_quota_error = any(keyword in error_str for keyword in ['quota', 'rate limit', 'resource exhausted', '429'])
+            
+            if is_quota_error:
+                print(f"[main] Google API quota exceeded, falling back to local LLM")
+                
+                # Use local LLM as fallback
+                tokenizer, model = get_local_llm()
+                
+                # Format prompt for TinyLlama chat format
+                chat_prompt = f"<|system|>\n{prompt}</s>\n<|user|>\n{request.question}</s>\n<|assistant|>\n"
+                
+                inputs = tokenizer(chat_prompt, return_tensors="pt").to(model.device)
+                outputs = model.generate(
+                    **inputs,
+                    max_new_tokens=512,
+                    temperature=0.7,
+                    do_sample=True,
+                    top_p=0.9
+                )
+                
+                local_response = tokenizer.decode(outputs[0], skip_special_tokens=True)
+                # Extract only the assistant's response
+                if "<|assistant|>" in local_response:
+                    local_response = local_response.split("<|assistant|>")[-1].strip()
+                
+                full_response = f"[Using local model - API quota exceeded]\n\n{local_response}"
+                
+                def stream_generator():
+                    yield full_response
+                    yield "\n[[SOURCES]]" + JSONResponse(content={"sources": sources}).body.decode()
+                
+                return StreamingResponse(stream_generator(), media_type="text/plain")
+            else:
+                # Not a quota error, re-raise
+                raise gemini_error
+                
     except Exception as e:
+        import traceback
+        print(f"Chat endpoint error: {e}")
+        traceback.print_exc()
         return JSONResponse(status_code=500, content={"error": str(e)})

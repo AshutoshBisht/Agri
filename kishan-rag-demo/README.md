@@ -115,3 +115,7 @@ The app will be available at [http://localhost:3000](http://localhost:3000)
 ## ❤️ Credits
 
 Made with Next.js, FastAPI, Pinecone, Gemini Pro, and a passion for explainable AI.
+
+https://static.vikaspedia.in/media/files_en/education/Digital%20Litercy/TheHistoryofComputers1.pdf
+
+Transcription using a multilingual Whisper will default to language detection followed by transcription instead of translation to English. This might be a breaking change for your use case. If you want to instead always translate your audio to English, make sure to pass `language='en'`. See https://github.com/huggingface/transformers/pull/28687 for more details.

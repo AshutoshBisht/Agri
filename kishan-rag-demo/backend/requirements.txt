@@ -2,7 +2,7 @@ fastapi
 uvicorn
 python-dotenv
 pydantic
-pinecone
+chromadb
 langchain
 langchain-text-splitters
 sentence-transformers
